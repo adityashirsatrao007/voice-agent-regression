@@ -71,8 +71,8 @@ class RunCommandTests(unittest.TestCase):
         with isolated_cwd():
             code, out, _ = invoke(["run", "--quiet"])
             self.assertEqual(code, 0)
-            self.assertIn("wrote results/report.json", out)
-            self.assertIn("wrote results/report.md", out)
+            self.assertIn("wrote results/report.json", out.replace("\\", "/"))
+            self.assertIn("wrote results/report.md", out.replace("\\", "/"))
             report = read_report(Path("results/report.json"))
             self.assertEqual(report["backend"], "mock")
             self.assertEqual(len(report["scenarios"]), len(load_matrix()))
@@ -89,7 +89,7 @@ class RunCommandTests(unittest.TestCase):
         with isolated_cwd():
             _, out, _ = invoke(["run", "--quiet"])
             self.assertNotIn("| scenario | result |", out)
-            self.assertIn("wrote results/report.json", out)
+            self.assertIn("wrote results/report.json", out.replace("\\", "/"))
 
     def test_default_prompt_run_scores_perfectly(self) -> None:
         with isolated_cwd():

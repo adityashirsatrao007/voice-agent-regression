@@ -320,14 +320,15 @@ $ PYTHONPATH=src python3 -m unittest discover -s tests -v
 
 ```text
 ----------------------------------------------------------------------
-Ran 212 tests in 0.142s
+Ran 225 tests in 0.521s
 
 OK (skipped=15)
 ```
 
 The 15 skips are every case in `tests/test_langgraph_integration.py`, each
 printing `skipped 'langgraph is not installed in this interpreter (see .venv in
-the README)'`. With the venv interpreter they run instead:
+the README)'`. With the venv interpreter they run instead (same 225 tests, one
+skip; timings vary by machine):
 
 ```console
 $ PYTHONPATH=src .venv/bin/python -m unittest discover -s tests -v
@@ -335,7 +336,7 @@ $ PYTHONPATH=src .venv/bin/python -m unittest discover -s tests -v
 
 ```text
 ----------------------------------------------------------------------
-Ran 212 tests in 1.094s
+Ran 225 tests
 
 OK (skipped=1)
 ```
@@ -349,7 +350,7 @@ installed here; the guard is covered in CI-less envs'`).
 | backend | what it is | exercised here? |
 | --- | --- | --- |
 | `mock` (default) | deterministic scripted policy over the registry's six tools: message loop, argument validation, auth guard, licensing, step budget. No LLM, no network, no clock. | yes — every capture above |
-| `llm` | OpenAI-compatible `chat.completions` with real function calling via `requests`; needs `LLM_API_KEY` + `LLM_MODEL` (see `.env.example`) | **no** — written and unit-tested up to the request shape (construction, wire format, guards) but never called against a live endpoint: no key on this machine |
+| `llm` | OpenAI-compatible `chat.completions` with real function calling via `requests`; needs `LLM_API_KEY` + `LLM_MODEL` (see `.env.example`) | **no live call** — unit-tested against a recording transport: exact payload, tool-call parsing, usage accounting and error paths (`tests/test_llm_wire.py`); never called against a real endpoint: no key on this machine |
 | `langgraph` | `langgraph.prebuilt.create_react_agent` compiling `__start__ → agent → tools → agent → __end__`, with this repo's tools bound as real-signature methods for `ToolNode`, `recursion_limit = 2*max_steps + 3` as the step budget, and message conversion both ways so the harness scores the same trajectory | yes — locally, with `langgraph 1.2.12` / `langchain-core 1.6.6` on Python 3.14.7, installed into `.venv` |
 
 On the LangGraph path, precisely what runs is: the graph compiles with the
@@ -371,7 +372,7 @@ upstream, not silenced here.
 
 ```text
 voice-agent-regression/
-├── .github/workflows/ci.yml   # jobs: test (stdlib) and langgraph (installs the package)
+├── .github/workflows/ci.yml   # test (stdlib, Linux + Windows) + langgraph job
 ├── .env.example               # keys for --backend llm only
 ├── baseline.json              # committed golden run the gate compares against
 ├── LICENSE
@@ -393,7 +394,7 @@ voice-agent-regression/
 │   ├── registry.py            # tools, validation, scripted handlers
 │   ├── report.py              # run assembly + rendering
 │   └── scenarios.py           # schema loader with authoring errors
-└── tests/                     # 212 tests
+└── tests/                     # 225 tests (incl. the chat.completions wire contract)
 ```
 
 ## Limits
@@ -401,9 +402,11 @@ voice-agent-regression/
 - The default run is a **scripted policy, not a model**. `1.0000` everywhere
   means the harness, the gold files and the policy agree — it says nothing about
   how a real LLM would score. The mock numbers are synthetic fixtures.
-- `--backend llm` is unexercised end to end on this machine (no API key), and CI
-  does not run it either. Its request/response shaping has unit tests; that is
-  the extent of the claim.
+- `--backend llm` is unexercised against a live endpoint on this machine (no API
+  key), and CI does not call one either. The wire contract — request payload,
+  tool-call parsing, usage accounting, HTTP/parse failures — is covered by
+  `tests/test_llm_wire.py` against a recording transport; that is the extent of
+  the claim.
 - `token_f1` and `normalize` are adapted from this author's
   `indic-rag-evals/src/rageval/metrics.py` (SQuAD token F1 plus the
   Devanagari-safe normaliser, with `is_word_char` inlined because this repo

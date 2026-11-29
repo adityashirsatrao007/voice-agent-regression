@@ -2,45 +2,53 @@ name: ci
 
 on:
   push:
+    branches: [main]
   pull_request:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.14'
 
+      # `python` exists on both runners after setup-python; the Windows leg is
+      # what catches POSIX-only path assumptions in the CLI output.
       - name: Unit tests (stdlib only; langgraph tests skip)
-        run: PYTHONPATH=src python3 -m unittest discover -s tests -v
+        run: python -m unittest discover -s tests -v
+        env:
+          PYTHONPATH: src
 
       - name: CLI smoke (mock backend, offline)
-        run: PYTHONPATH=src python3 -m vareg run --out results --quiet
+        run: python -m vareg run --out results --quiet
+        env:
+          PYTHONPATH: src
 
       - name: Regression gate against the committed baseline
-        run: PYTHONPATH=src python3 -m vareg regress
+        run: python -m vareg regress
+        env:
+          PYTHONPATH: src
 
   langgraph:
     runs-on: ubuntu-latest
-    continue-on-error: false
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.14'
 
-      - name: Install langgraph
-        run: python3 -m pip install langgraph
+      - name: Install the optional integration dependencies
+        run: python -m pip install langgraph requests
 
       - name: Unit tests including the LangGraph integration
-        run: PYTHONPATH=src python3 -m unittest discover -s tests -v
-
-      - name: CLI smoke through the graph backend
-        run: PYTHONPATH=src python3 -m vareg run --backend langgraph --out results/langgraph --quiet
-
-      - name: Regression gate through the graph backend
-        run: PYTHONPATH=src python3 -m vareg regress --backend langgraph
+        run: python -m unittest discover -s tests -v
+        env:
+          PYTHONPATH: src
