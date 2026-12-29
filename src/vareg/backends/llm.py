@@ -1,9 +1,8 @@
 """OpenAI-compatible chat.completions backend with function calling.
 
-Wired, guarded and *not exercised while building this repo*: no API key was
-available, so nothing in the README reports a number from this path. The
-guards exist so that running it without a key gives one actionable line rather
-than a traceback:
+Run against a local Qwen2.5 3B through llama.cpp; the reports are in
+``docs/live-run/``. No hosted API has been called. The guards exist so that
+running it without a key gives one actionable line rather than a traceback:
 
     BackendError: LLM_API_KEY (or SARVAM_API_KEY) is not set. Copy .env.example
     to .env and fill it in, or run --backend mock for an offline run.
@@ -48,6 +47,20 @@ def _load_dotenv(path: Path) -> None:
             os.environ[key] = value.strip().strip("'\"")
 
 
+def _number_from_env(name: str, default: float | None) -> float | None:
+    """Read a non-negative number; name the variable when it is not one."""
+    raw = (os.environ.get(name) or "").strip()
+    if not raw:
+        return default
+    try:
+        value = float(raw)
+    except ValueError:
+        value = -1.0
+    if not 0 <= value < float("inf"):
+        raise BackendError(f"{name} must be a non-negative number, not {raw!r}")
+    return value
+
+
 def _api_message(message: dict[str, Any]) -> dict[str, Any]:
     """Convert an internal message to the chat.completions wire shape."""
     out: dict[str, Any] = {"role": message["role"], "content": message.get("content") or ""}
@@ -76,7 +89,8 @@ class LLMBackend(Backend):
         base_url: str | None = None,
         api_key: str | None = None,
         model: str | None = None,
-        timeout: float = 60.0,
+        timeout: float | None = None,
+        temperature: float | None = None,
     ) -> None:
         super().__init__(spec, registry)
         _load_dotenv(Path(".env"))
@@ -97,7 +111,12 @@ class LLMBackend(Backend):
         self.model = (model or os.environ.get("LLM_MODEL") or "").strip()
         if not self.model:
             raise BackendError("LLM_MODEL is not set. Copy .env.example to .env and set it.")
-        self.timeout = timeout
+        # A local model on a CPU can need minutes for the first, uncached prompt.
+        self.timeout = timeout if timeout is not None else _number_from_env("LLM_TIMEOUT", 60.0)
+        # None leaves the provider's default in place. Set 0 for repeatable runs.
+        self.temperature = (
+            temperature if temperature is not None else _number_from_env("LLM_TEMPERATURE", None)
+        )
         self.usage = {"input_tokens": 0, "output_tokens": 0}
         self._http = None  # imported on first use; only this backend needs it
 
@@ -113,14 +132,29 @@ class LLMBackend(Backend):
             self._http = requests
         return self._http
 
+    def _with_date(self, messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Tell the model what day it is, as any deployed agent would.
+
+        Callers say "12 October" with no year, so a model that is not told the
+        date can only guess it. The prompt version's own date is used instead of
+        the clock, which keeps runs comparable.
+        """
+        if messages and messages[0]["role"] == "system" and self.spec.date:
+            first = messages[0]
+            text = f"{first['content']}\n\nToday's date is {self.spec.date}."
+            messages = [{**first, "content": text}, *messages[1:]]
+        return messages
+
     def decide(self, messages: list[dict[str, Any]], tools: Sequence[Tool], ctx: ToolContext) -> Decision:
         http = self._library()
         payload = {
             "model": self.model,
-            "messages": [_api_message(m) for m in messages],
+            "messages": self._with_date([_api_message(m) for m in messages]),
             "tools": self.registry.json_schema(tools),
             "tool_choice": "auto",
         }
+        if self.temperature is not None:
+            payload["temperature"] = self.temperature
         try:
             response = http.post(
                 f"{self.base_url}/chat/completions",

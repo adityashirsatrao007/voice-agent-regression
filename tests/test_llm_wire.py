@@ -18,7 +18,8 @@ from vareg.backends.llm import LLMBackend, _api_message
 from vareg.prompts import load_spec
 from vareg.registry import DEFAULT_REGISTRY, ToolContext
 
-CLEAN_ENV = {"LLM_API_KEY": "", "SARVAM_API_KEY": "", "LLM_MODEL": "", "LLM_BASE_URL": ""}
+CLEAN_ENV = {"LLM_API_KEY": "", "SARVAM_API_KEY": "", "LLM_MODEL": "", "LLM_BASE_URL": "",
+             "LLM_TIMEOUT": "", "LLM_TEMPERATURE": ""}
 BASE_URL = "https://llm.example.test/v1"
 
 
@@ -119,6 +120,48 @@ class WireTests(unittest.TestCase):
         )
         self.assertEqual([tool["function"]["name"] for tool in payload["tools"]],
                          ["verify_identity"])
+
+    def test_temperature_and_timeout_come_from_the_environment(self) -> None:
+        backend, http = self.backend()
+        self.decide(backend)
+        self.assertNotIn("temperature", http.calls[0]["json"])
+        self.assertEqual(http.calls[0]["timeout"], 60.0)
+
+        with mock.patch.dict(os.environ, {"LLM_TEMPERATURE": "0", "LLM_TIMEOUT": "300"}):
+            backend, http = self.backend()
+        self.decide(backend)
+        self.assertEqual(http.calls[0]["json"]["temperature"], 0.0)
+        self.assertEqual(http.calls[0]["timeout"], 300.0)
+
+        for bad in ("warm", "-1", "nan"):
+            with (
+                self.subTest(bad=bad),
+                mock.patch.dict(os.environ, {"LLM_TEMPERATURE": bad}),
+                self.assertRaisesRegex(BackendError, "LLM_TEMPERATURE"),
+            ):
+                self.backend()
+
+    def test_system_message_states_the_prompt_date(self) -> None:
+        backend, http = self.backend()
+        messages = [
+            {"role": "system", "content": "You are Sarva."},
+            {"role": "user", "content": "12 October please"},
+        ]
+        self.decide(backend, messages=messages)
+        sent = http.calls[0]["json"]["messages"]
+        self.assertEqual(
+            sent[0]["content"],
+            f"You are Sarva.\n\nToday's date is {backend.spec.date}.",
+        )
+        # The conversation the harness scores is left as it was.
+        self.assertEqual(messages[0]["content"], "You are Sarva.")
+
+    def test_tool_schema_sends_real_regular_expressions(self) -> None:
+        backend, http = self.backend()
+        self.decide(backend)
+        phone = http.calls[0]["json"]["tools"][0]["function"]["parameters"]["properties"]["phone"]
+        self.assertRegex("9876543210", phone["pattern"])
+        self.assertNotRegex("12345", phone["pattern"])
 
     def test_assistant_tool_calls_round_trip_as_json_arguments(self) -> None:
         message = _api_message(
