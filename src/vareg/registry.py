@@ -58,7 +58,9 @@ class Param:
         if self.enum is not None:
             out["enum"] = list(self.enum)
         if self.pattern is not None:
-            out["pattern"] = self.pattern
+            # Send the regex, not this repo's name for it: a server that
+            # constrains output to the schema would otherwise reject valid dates.
+            out["pattern"] = PATTERNS[self.pattern].pattern
         if self.minimum is not None:
             out["minimum"] = self.minimum
         if self.maximum is not None:

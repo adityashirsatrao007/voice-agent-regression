@@ -221,14 +221,14 @@ $ PYTHONPATH=src python3 -m unittest discover -s tests -v
 
 ```text
 ----------------------------------------------------------------------
-Ran 225 tests in 0.521s
+Ran 228 tests in 0.521s
 
 OK (skipped=15)
 ```
 
 The 15 skips are every case in `tests/test_langgraph_integration.py`, each
 printing `skipped 'langgraph is not installed in this interpreter (see .venv in
-the README)'`. With the venv interpreter they run instead (same 225 tests, one
+the README)'`. With the venv interpreter they run instead (same 228 tests, one
 skip; timings vary by machine):
 
 ```console
@@ -237,7 +237,7 @@ $ PYTHONPATH=src .venv/bin/python -m unittest discover -s tests -v
 
 ```text
 ----------------------------------------------------------------------
-Ran 225 tests
+Ran 228 tests
 
 OK (skipped=1)
 ```

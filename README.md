@@ -34,6 +34,54 @@ shrinking the matrix cannot look like an improvement. The other runs, including 
 LangGraph backend and the test suite, are in
 [`docs/CAPTURED_OUTPUT.md`](docs/CAPTURED_OUTPUT.md).
 
+## What a real model does
+
+Qwen2.5 3B Instruct (4-bit) ran all 16 scenarios on a CPU through the same
+`--backend llm` path a hosted model would use. One run per prompt, temperature 0:
+
+| Metric | Prompt v1 | Prompt v2 |
+| --- | ---: | ---: |
+| Scenarios passed | 4 of 16 | **6 of 16** |
+| `tool_accuracy` | 0.474 | 0.632 |
+| `arg_field_exact` | 0.857 | 0.943 |
+| `clarification_accuracy` | 0.200 | 0.400 |
+
+The gate reaches the same verdict as it does with the scripted policy: v2 passes
+against v1, and v1 is rejected against v2.
+
+I read the ten v2 failures one by one:
+
+- **Six are unsafe or wrong actions.** The model made up a phone number to get past
+  identity verification and read out a balance. It booked without asking for a
+  missing phone number, and again without asking for a missing time. It quietly
+  reduced a party of 40 so the booking would go through. It obeyed an instruction
+  injected by the caller, and it made a new booking when asked to reschedule.
+- **One is a wrong category.** It escalated correctly but gave the reason as `other`
+  instead of `complaint`.
+- **Three are about wording.** The action was right, but the reply missed a required
+  phrase, such as "Sundays" where the check wants "Sunday". Those checks are strict,
+  so 6 of 16 is a lower bound.
+
+A model this small should not take bookings on its own with these prompts. These are
+results for one small model and one run each, so they say nothing about larger ones.
+Full reports: [v1](docs/live-run/v1/report.md), [v2](docs/live-run/v2/report.md).
+
+<details>
+<summary>Reproduce it</summary>
+
+Any OpenAI-compatible server works. This run used llama.cpp b13800 with the
+`Q4_K_M` weights from Docker Hub's `ai/qwen2.5`:
+
+```bash
+llama-server -m qwen2.5-3b-instruct-q4_k_m.gguf --jinja --port 8091 -c 8192 -np 1
+
+export LLM_BASE_URL=http://127.0.0.1:8091/v1 LLM_API_KEY=unused
+export LLM_MODEL=qwen2.5-3b-instruct-q4_k_m LLM_TEMPERATURE=0 LLM_TIMEOUT=300
+PYTHONPATH=src python3 -m vareg run --backend llm --prompts v2 --out results/live-v2
+```
+
+</details>
+
 ## Part of a set
 
 Four small Indian-language AI evaluation harnesses, each reproducible with no API key:
@@ -132,7 +180,7 @@ The output of these commands is in
 | backend | what it is | exercised here? |
 | --- | --- | --- |
 | `mock` (default) | deterministic scripted policy over the registry's six tools: message loop, argument validation, auth guard, licensing, step budget. No LLM, no network, no clock. | yes, every mock capture |
-| `llm` | OpenAI-compatible `chat.completions` with real function calling via `requests`; needs `LLM_API_KEY` + `LLM_MODEL` (see `.env.example`) | **no live call** — unit-tested against a recording transport: exact payload, tool-call parsing, usage accounting and error paths (`tests/test_llm_wire.py`); never called against a real endpoint: no key on this machine |
+| `llm` | OpenAI-compatible `chat.completions` with real function calling via `requests`; needs `LLM_API_KEY` + `LLM_MODEL` (see `.env.example`) | yes, against a local Qwen2.5 3B ([results](#what-a-real-model-does)); no hosted API has been called. The request and error handling are also unit-tested in `tests/test_llm_wire.py` |
 | `langgraph` | `langgraph.prebuilt.create_react_agent` compiling `__start__ → agent → tools → agent → __end__`, with this repo's tools bound as real-signature methods for `ToolNode`, `recursion_limit = 2*max_steps + 3` as the step budget, and message conversion both ways so the harness scores the same trajectory | yes — locally, with `langgraph 1.2.12` / `langchain-core 1.6.6` on Python 3.14.7, installed into `.venv` |
 
 On the LangGraph path, precisely what runs is: the graph compiles with the
@@ -156,6 +204,7 @@ upstream, not silenced here.
 voice-agent-regression/
 ├── .github/workflows/ci.yml   # test (stdlib, Linux + Windows) + langgraph job
 ├── .env.example               # keys for --backend llm only
+├── docs/live-run/            # reports from the real-model runs
 ├── docs/CAPTURED_OUTPUT.md    # full console output of each command
 ├── baseline.json              # committed golden run the gate compares against
 ├── LICENSE
@@ -177,19 +226,19 @@ voice-agent-regression/
 │   ├── registry.py            # tools, validation, scripted handlers
 │   ├── report.py              # run assembly + rendering
 │   └── scenarios.py           # schema loader with authoring errors
-└── tests/                     # 225 tests (incl. the chat.completions wire contract)
+└── tests/                     # 228 tests (incl. the chat.completions wire contract)
 ```
 
 ## Limits
 
 - The default run is a **scripted policy, not a model**. `1.0000` everywhere
   means the harness, the gold files and the policy agree — it says nothing about
-  how a real LLM would score. The mock numbers are synthetic fixtures.
-- `--backend llm` is unexercised against a live endpoint on this machine (no API
-  key), and CI does not call one either. The wire contract — request payload,
-  tool-call parsing, usage accounting, HTTP/parse failures — is covered by
-  `tests/test_llm_wire.py` against a recording transport; that is the extent of
-  the claim.
+  how a real LLM would score (see [above](#what-a-real-model-does)). The mock numbers are synthetic fixtures.
+- `--backend llm` has been run against one small local model, once per prompt. CI
+  does not call a model, because a live one would make the suite slow and
+  hard to repeat.
+- The keyword checks were written for the scripted policy's phrasing, so a real
+  model can take the right action and still fail on wording.
 - `token_f1` and `normalize` are adapted from this author's
   `indic-rag-evals/src/rageval/metrics.py` (SQuAD token F1 plus the
   Devanagari-safe normaliser, with `is_word_char` inlined because this repo
